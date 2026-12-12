@@ -1,0 +1,372 @@
+# Numbers, sizes and times for people to read (a port of dustin/go-humanize).
+#
+# ```emela
+# import Humanize
+#
+# Humanize.bytes(82854982)          # "83 MB"
+# Humanize.ibytes(82854982)         # "79 MiB"
+# Humanize.parse_bytes("42 MiB")    # 44040192
+# Humanize.comma(1234567)           # "1,234,567"
+# Humanize.ordinal(22)              # "22nd"
+# Humanize.rel_time(then, now)      # "3 minutes ago"
+# Humanize.duration(Duration.seconds(5400)) # "1h 30m"
+# ```
+#
+# The output of `bytes`, `ibytes`, `parse_bytes`, `comma` and `rel_time` is the same as that
+# of go-humanize. The rest of the module is pure, except `time`, which reads the Clock.
+
+import Std.Clock.{Clock}
+import Std.Duration.{Duration}
+import Std.Instant.{Instant}
+
+## An input that `parse_bytes` cannot read. `reason` says why.
+pub error InvalidBytes(input: String, reason: String) derive Show
+
+const SI_SIZES: List[String] = ["B", "kB", "MB", "GB", "TB", "PB", "EB"]
+
+const IEC_SIZES: List[String] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"]
+
+const INT64_MAX: Int64 = 9223372036854775807
+
+const SECOND: Int64 = 1000
+
+const MINUTE: Int64 = 60000
+
+const HOUR: Int64 = 3600000
+
+const DAY: Int64 = 86400000
+
+const WEEK: Int64 = 604800000
+
+# go-humanize counts a month as 30 days and a year as 12 of those months (360 days).
+const MONTH: Int64 = 2592000000
+
+const YEAR: Int64 = 31104000000
+
+## `n` bytes with an SI prefix (powers of 1000): `"0 B"`, `"82 kB"`, `"1.5 MB"`. One decimal
+## below 10, none from 10 up. A negative `n` gets a leading `-`.
+pub fn bytes(n: Int64) -> String {
+  humanate(n, 1000.0, SI_SIZES)
+}
+
+## `n` bytes with an IEC prefix (powers of 1024): `"1023 B"`, `"1.0 KiB"`, `"79 MiB"`.
+pub fn ibytes(n: Int64) -> String {
+  humanate(n, 1024.0, IEC_SIZES)
+}
+
+## The number of bytes that `s` writes: digits (with `,` and one `.` allowed), optional
+## spaces, then a unit, case-insensitive. The unit is `B`, an SI unit (`kB`, `MB` ... `EB`)
+## or an IEC unit (`KiB`, `MiB` ... `EiB`), and the final `B` may be left out (`42M`, `42mi`).
+## No unit means bytes. A fraction is truncated (`"1.5 B"` is 1).
+pub fn parse_bytes(s: String) -> Int64 fails InvalidBytes {
+  code_points = String.code_points(s)
+  number = numeric_prefix(code_points, [])
+  rest = List.drop(code_points, List.length(number))
+  value = parse_number(s, List.filter(number, |c| c != 44))
+  unit = rest |> from_code_points |> String.trim |> String.to_ascii_lowercase
+  multiplier = unit_size(unit) match {
+    Some(m) -> m
+    None    -> fail InvalidBytes(input: s, reason: "unknown unit #{inspect(unit)}")
+  }
+  total = value * multiplier
+  if total >= 9223372036854775808.0 {
+    fail InvalidBytes(input: s, reason: "more than 2^63 - 1 bytes")
+  }
+  float_to_int64(total)
+}
+
+## `n` with a `,` between every three digits: `"1,234,567"`, `"-1,000"`.
+pub fn comma(n: Int64) -> String {
+  text = Int64.to_string(n)
+  (sign, digits) = if String.starts_with(text, "-") {
+    ("-", List.drop(String.code_points(text), 1))
+  } else {
+    ("", String.code_points(text))
+  }
+  first = List.length(digits) % 3 match {
+    0 -> 3
+    r -> r
+  }
+  groups = group(List.drop(digits, first), [List.take(digits, first)])
+  "#{sign}#{List.join(List.map(groups, from_code_points), ",")}"
+}
+
+## `n` with its English ordinal suffix: `"1st"`, `"2nd"`, `"3rd"`, `"4th"`, `"11th"`,
+## `"22nd"`, `"111th"`, `"-1st"`.
+pub fn ordinal(n: Int) -> String {
+  last_two = Int.abs(n % 100)
+  suffix = if last_two >= 11 && last_two <= 13 {
+    "th"
+  } else {
+    last_two % 10 match {
+      1 -> "st"
+      2 -> "nd"
+      3 -> "rd"
+      _ -> "th"
+    }
+  }
+  "#{Int.to_string(n)}#{suffix}"
+}
+
+## How long ago `then` was as seen from `now`, or how far ahead it is: `"now"`,
+## `"1 second ago"`, `"3 minutes ago"`, `"2 hours from now"`, `"1 year ago"`,
+## `"a long while ago"`. A month is 30 days and a year 360 days, as in go-humanize.
+pub fn rel_time(then: Instant, now: Instant) -> String {
+  rel_time_labeled(then, now, "ago", "from now")
+}
+
+## `rel_time` with your own words: `before` when `a` is earlier than `b`, `after` when it is
+## later (`rel_time_labeled(a, b, "earlier", "later")`).
+pub fn rel_time_labeled(a: Instant, b: Instant, before: String, after: String) -> String {
+  a_ms = Instant.to_unix_milliseconds(a)
+  b_ms = Instant.to_unix_milliseconds(b)
+  (label, diff) = if a_ms > b_ms { (after, a_ms - b_ms) } else { (before, b_ms - a_ms) }
+  magnitude(diff) match {
+    Now            -> "now"
+    One(text)      -> "#{text} #{label}"
+    Many(unit, by) -> "#{Int64.to_string(diff / by)} #{unit} #{label}"
+  }
+}
+
+## `rel_time` against the current time of the Clock.
+pub fn time(then: Instant) -> String uses { Clock } {
+  clock <- Clock
+  rel_time(then, clock.now())
+}
+
+## A short form of `d`: the non-zero hours, minutes and seconds (`"1h 30m"`, `"2h 5s"`,
+## `"45s"`), or the milliseconds below one second (`"250ms"`, `"0s"` for 0). Milliseconds are
+## dropped from one second up. Hours are not grouped into days. A negative `d` gets a `-`.
+pub fn duration(d: Duration) -> String {
+  ms = Duration.to_milliseconds(d)
+  if ms < 0 { "-#{duration_of(positive(ms))}" } else { duration_of(ms) }
+}
+
+# ---- bytes ----
+
+# go-humanize's humanateBytes: below 10 as is; otherwise the largest power of `base` not
+# above `n`, and the value rounded to tenths, printed with one decimal below 10.
+fn humanate(n: Int64, base: Float, sizes: List[String]) -> String {
+  sign = if n < 0 { "-" } else { "" }
+  magnitude = positive(n)
+  if magnitude < 10 {
+    "#{sign}#{Int64.to_string(magnitude)} B"
+  } else {
+    value = Float.abs(int64_to_float(n))
+    exponent = largest_power(value, base, 1.0, 0)
+    suffix = List.get(sizes, exponent) |> Option.or("?")
+    tenths = Float.floor(value / power(base, exponent) * 10.0 + 0.5)
+    "#{sign}#{format_tenths(tenths)} #{suffix}"
+  }
+}
+
+# The largest e (at most 6) with base^e <= value.
+fn largest_power(value: Float, base: Float, p: Float, e: Int) -> Int {
+  if e < 6 && p * base <= value { largest_power(value, base, p * base, e + 1) } else { e }
+}
+
+fn power(base: Float, e: Int) -> Float {
+  if e <= 0 { 1.0 } else { base * power(base, e - 1) }
+}
+
+# `%.1f` below 10 and `%.0f` from 10 up, of tenths / 10. Halves round to even, as Go does.
+fn format_tenths(tenths: Int) -> String {
+  whole = tenths / 10
+  fraction = tenths % 10
+  if tenths < 100 {
+    "#{Int.to_string(whole)}.#{Int.to_string(fraction)}"
+  } else if fraction > 5 || (fraction == 5 && whole % 2 == 1) {
+    Int.to_string(whole + 1)
+  } else {
+    Int.to_string(whole)
+  }
+}
+
+fn unit_size(unit: String) -> Option[Float] {
+  # The final "b" is optional: "kb" and "k", "kib" and "ki", "b" and "".
+  code_points = String.code_points(unit)
+  prefix = if String.ends_with(unit, "b") {
+    from_code_points(List.take(code_points, List.length(code_points) - 1))
+  } else {
+    unit
+  }
+  prefix match {
+    ""   -> Some(1.0)
+    "k"  -> Some(1000.0)
+    "ki" -> Some(1024.0)
+    "m"  -> Some(1000000.0)
+    "mi" -> Some(1048576.0)
+    "g"  -> Some(1000000000.0)
+    "gi" -> Some(1073741824.0)
+    "t"  -> Some(1000000000000.0)
+    "ti" -> Some(1099511627776.0)
+    "p"  -> Some(1000000000000000.0)
+    "pi" -> Some(1125899906842624.0)
+    "e"  -> Some(1000000000000000000.0)
+    "ei" -> Some(1152921504606846976.0)
+    _    -> None
+  }
+}
+
+# Digits with at most one `.`, as Go's ParseFloat reads them.
+fn parse_number(input: String, number: List[Int]) -> Float fails InvalidBytes {
+  text = from_code_points(number)
+  parts = String.split(text, ".")
+  (whole, fraction) = parts match {
+    [w]    -> (w, "")
+    [w, f] -> (w, f)
+    _      -> fail InvalidBytes(input:, reason: "a number has more than one \".\"")
+  }
+  if whole == "" && fraction == "" {
+    fail InvalidBytes(input:, reason: "no number")
+  }
+  normalized = "#{or_zero(whole)}.#{or_zero(fraction)}"
+  Float.parse(normalized) escape {
+    ParseError(_) -> fail InvalidBytes(input:, reason: "cannot read #{inspect(text)}")
+  }
+}
+
+# The leading digits, `,` and `.` of the input.
+fn numeric_prefix(code_points: List[Int], acc: List[Int]) -> List[Int] {
+  code_points match {
+    [c, ..rest] where is_numeric(c) -> numeric_prefix(rest, [c, ..acc])
+    _                               -> List.reverse(acc)
+  }
+}
+
+fn is_numeric(c: Int) -> Bool {
+  (c >= 48 && c <= 57) || c == 44 || c == 46
+}
+
+fn or_zero(digits: String) -> String {
+  if digits == "" { "0" } else { digits }
+}
+
+# ---- relative time ----
+
+enum Magnitude {
+  Now
+  One(String)
+  Many(String, Int64)
+}
+
+# go-humanize's defaultMagnitudes: the first row whose bound is above `diff`.
+fn magnitude(diff: Int64) -> Magnitude {
+  if diff < SECOND {
+    Now
+  } else if diff < 2 * SECOND {
+    One("1 second")
+  } else if diff < MINUTE {
+    Many("seconds", SECOND)
+  } else if diff < 2 * MINUTE {
+    One("1 minute")
+  } else if diff < HOUR {
+    Many("minutes", MINUTE)
+  } else if diff < 2 * HOUR {
+    One("1 hour")
+  } else if diff < DAY {
+    Many("hours", HOUR)
+  } else if diff < 2 * DAY {
+    One("1 day")
+  } else if diff < WEEK {
+    Many("days", DAY)
+  } else if diff < 2 * WEEK {
+    One("1 week")
+  } else if diff < MONTH {
+    Many("weeks", WEEK)
+  } else if diff < 2 * MONTH {
+    One("1 month")
+  } else if diff < YEAR {
+    Many("months", MONTH)
+  } else if diff < 18 * MONTH {
+    One("1 year")
+  } else if diff < 2 * YEAR {
+    One("2 years")
+  } else if diff < 37 * YEAR {
+    Many("years", YEAR)
+  } else {
+    One("a long while")
+  }
+}
+
+# ---- duration ----
+
+fn duration_of(ms: Int64) -> String {
+  if ms == 0 {
+    "0s"
+  } else if ms < SECOND {
+    "#{Int64.to_string(ms)}ms"
+  } else {
+    parts = [(ms / HOUR, "h"), (ms / MINUTE % 60, "m"), (ms / SECOND % 60, "s")]
+    parts
+      |> List.filter(|(n, _)| n != 0)
+      |> List.map(|(n, unit)| "#{Int64.to_string(n)}#{unit}")
+      |> List.join(" ")
+  }
+}
+
+# ---- helpers ----
+
+# |n|. The minimum Int64 has no positive counterpart and becomes the maximum, one less; every
+# caller drops the last digit's worth of precision anyway.
+fn positive(n: Int64) -> Int64 {
+  if n >= 0 { n } else if 0 - n < 0 { INT64_MAX } else { 0 - n }
+}
+
+fn group(digits: List[Int], acc: List[List[Int]]) -> List[List[Int]] {
+  digits match {
+    [] -> List.reverse(acc)
+    _  -> group(List.drop(digits, 3), [List.take(digits, 3), ..acc])
+  }
+}
+
+fn from_code_points(code_points: List[Int]) -> String {
+  code_points |> List.filter_map(String.from_code_point) |> List.join("")
+}
+
+# The nearest Float, rounded once like Go's float64(n): the high 32 bits and the next 16 bits
+# add up exactly, and the low 16 bits round the sum.
+fn int64_to_float(n: Int64) -> Float {
+  high = Int64.to_int(Int64.shift_right(n, 32))
+  middle = Int64.to_int(Int64.bit_and(Int64.shift_right(n, 16), 0xFFFF))
+  low = Int64.to_int(Int64.bit_and(n, 0xFFFF))
+  Float.from_int(high) * 4294967296.0 + Float.from_int(middle) * 65536.0 + Float.from_int(low)
+}
+
+# The integer part of `x`, for 0 <= x < 2^63 (Float.floor only reaches Int).
+fn float_to_int64(x: Float) -> Int64 {
+  high = Float.floor(x / 4294967296.0)
+  rest = x - Float.from_int(high) * 4294967296.0
+  middle = Float.floor(rest / 65536.0)
+  low = Float.floor(rest - Float.from_int(middle) * 65536.0)
+  Int64.shift_left(Int64.from_int(high), 32)
+    + Int64.shift_left(Int64.from_int(middle), 16)
+    + Int64.from_int(low)
+}
+
+@test
+fn int64_to_float_rounds_like_go() {
+  assert int64_to_float(0) == 0.0
+  assert int64_to_float(-1) == -1.0
+  assert int64_to_float(1099511627776) == 1099511627776.0
+  assert int64_to_float(9007199254740993) == 9007199254740992.0
+  assert int64_to_float(INT64_MAX) == 9223372036854775808.0
+}
+
+@test
+fn float_to_int64_truncates() {
+  assert float_to_int64(0.0) == 0
+  assert float_to_int64(42.9) == 42
+  assert float_to_int64(4294967296.5) == 4294967296
+  assert float_to_int64(12500000000000000.0) == 12500000000000000
+}
+
+@test
+fn format_tenths_rounds_halves_to_even() {
+  assert format_tenths(15) == "1.5"
+  assert format_tenths(99) == "9.9"
+  assert format_tenths(100) == "10"
+  assert format_tenths(105) == "10"
+  assert format_tenths(115) == "12"
+  assert format_tenths(829) == "83"
+}

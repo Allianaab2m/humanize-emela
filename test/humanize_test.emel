@@ -1,0 +1,339 @@
+# The cases of go-humanize's bytes_test.go, comma_test.go, ordinals_test.go and
+# times_test.go, plus the parts this port adds (negative sizes, duration, labels).
+
+import Lib.{InvalidBytes}
+import Std.Clock.{Clock}
+import Std.Duration.{Duration}
+import Std.Instant.{Instant}
+
+const KB: Int64 = 1000
+
+const MB: Int64 = 1000000
+
+const GB: Int64 = 1000000000
+
+const TB: Int64 = 1000000000000
+
+const PB: Int64 = 1000000000000000
+
+const EB: Int64 = 1000000000000000000
+
+const KIB: Int64 = 1024
+
+const MIB: Int64 = 1048576
+
+const GIB: Int64 = 1073741824
+
+const TIB: Int64 = 1099511627776
+
+const PIB: Int64 = 1125899906842624
+
+const EIB: Int64 = 1152921504606846976
+
+const DAY: Int64 = 86400000
+
+const YEAR: Int64 = 31104000000
+
+const NOW: Int64 = 1765540800000
+
+## The Clock fixed at `at`.
+handler FixedClock(at: Instant): Clock {
+  init(at: Instant) { Self(at:) }
+  suspend fn sleep(ms, resume) { resume(()) }
+  fn now() { self.at }
+}
+
+fn parsed(s: String) -> Int64 {
+  Lib.parse_bytes(s) escape {
+    InvalidBytes(reason:, ..) -> panic("parse_bytes rejected #{inspect(s)}: #{reason}")
+  }
+}
+
+fn rejected(s: String) -> Bool {
+  failed = Lib.parse_bytes(s) |> Int64.to_string escape {
+    InvalidBytes(..) -> "failed"
+  }
+  failed == "failed"
+}
+
+fn ago(ms: Int64) -> String {
+  now = Instant.from_unix_milliseconds(NOW)
+  Lib.rel_time(Instant.subtract(now, Duration.milliseconds(ms)), now)
+}
+
+fn ahead(ms: Int64) -> String {
+  now = Instant.from_unix_milliseconds(NOW)
+  Lib.rel_time(Instant.add(now, Duration.milliseconds(ms)), now)
+}
+
+# ---- bytes ----
+
+@test
+fn bytes_si() {
+  assert Lib.bytes(0) == "0 B"
+  assert Lib.bytes(1) == "1 B"
+  assert Lib.bytes(803) == "803 B"
+  assert Lib.bytes(999) == "999 B"
+  assert Lib.bytes(1024) == "1.0 kB"
+  assert Lib.bytes(9999) == "10 kB"
+  assert Lib.bytes(MB - 1) == "1000 kB"
+  assert Lib.bytes(1024 * 1024) == "1.0 MB"
+  assert Lib.bytes(GB - KB) == "1000 MB"
+  assert Lib.bytes(GB) == "1.0 GB"
+  assert Lib.bytes(TB - MB) == "1000 GB"
+  assert Lib.bytes(9999 * 1000) == "10 MB"
+  assert Lib.bytes(TB) == "1.0 TB"
+  assert Lib.bytes(PB - TB) == "999 TB"
+  assert Lib.bytes(PB) == "1.0 PB"
+  assert Lib.bytes(EB - PB) == "999 PB"
+  assert Lib.bytes(EB) == "1.0 EB"
+  assert Lib.bytes(5500000000) == "5.5 GB"
+}
+
+@test
+fn bytes_iec() {
+  assert Lib.ibytes(0) == "0 B"
+  assert Lib.ibytes(1) == "1 B"
+  assert Lib.ibytes(803) == "803 B"
+  assert Lib.ibytes(1023) == "1023 B"
+  assert Lib.ibytes(1024) == "1.0 KiB"
+  assert Lib.ibytes(MIB - 1) == "1024 KiB"
+  assert Lib.ibytes(1024 * 1024) == "1.0 MiB"
+  assert Lib.ibytes(GIB - KIB) == "1024 MiB"
+  assert Lib.ibytes(GIB) == "1.0 GiB"
+  assert Lib.ibytes(TIB - MIB) == "1024 GiB"
+  assert Lib.ibytes(TIB) == "1.0 TiB"
+  assert Lib.ibytes(PIB - TIB) == "1023 TiB"
+  assert Lib.ibytes(PIB) == "1.0 PiB"
+  assert Lib.ibytes(EIB - PIB) == "1023 PiB"
+  assert Lib.ibytes(EIB) == "1.0 EiB"
+  assert Lib.ibytes(5905580032) == "5.5 GiB"
+}
+
+@test
+fn bytes_examples_of_the_readme() {
+  assert Lib.bytes(82854982) == "83 MB"
+  assert Lib.ibytes(82854982) == "79 MiB"
+  assert Lib.bytes(1500) == "1.5 kB"
+}
+
+@test
+fn bytes_rounds_halves_of_whole_numbers_to_even() {
+  assert Lib.bytes(10500) == "10 kB"
+  assert Lib.bytes(11500) == "12 kB"
+}
+
+@test
+fn bytes_negative() {
+  assert Lib.bytes(-5) == "-5 B"
+  assert Lib.bytes(-1500) == "-1.5 kB"
+  assert Lib.ibytes(-1024) == "-1.0 KiB"
+  assert Lib.bytes(-9223372036854775807 - 1) == "-9.2 EB"
+  assert Lib.ibytes(9223372036854775807) == "8.0 EiB"
+}
+
+# ---- parse_bytes ----
+
+@test
+fn parse_bytes_accepts_go_humanize_inputs() {
+  [
+    ("42", 42),
+    ("42MB", 42000000),
+    ("42MiB", 44040192),
+    ("42mb", 42000000),
+    ("42mib", 44040192),
+    ("42MIB", 44040192),
+    ("42 MB", 42000000),
+    ("42 MiB", 44040192),
+    ("42 mb", 42000000),
+    ("42 mib", 44040192),
+    ("42 MIB", 44040192),
+    ("42.5MB", 42500000),
+    ("42.5MiB", 44564480),
+    ("42.5 MB", 42500000),
+    ("42.5 MiB", 44564480),
+    ("42M", 42000000),
+    ("42Mi", 44040192),
+    ("42m", 42000000),
+    ("42mi", 44040192),
+    ("42 M", 42000000),
+    ("42 Mi", 44040192),
+    ("42 m", 42000000),
+    ("42 mi", 44040192),
+    ("1,005.03 MB", 1005030000),
+  ]
+    |> List.each(|(input, expected)| assert parsed(input) == expected)
+}
+
+@test
+fn parse_bytes_reaches_the_large_units() {
+  assert parsed("1 B") == 1
+  assert parsed("1.5 kB") == 1500
+  assert parsed("2 GiB") == 2 * GIB
+  assert parsed("8 EB") == 8 * EB
+  assert parsed("7 EiB") == 7 * EIB
+}
+
+@test
+fn parse_bytes_rejects_bad_inputs() {
+  assert rejected("")
+  assert rejected("1 trillion")
+  assert rejected("MB")
+  assert rejected("1.2.3 MB")
+  assert rejected("1 bb")
+  assert rejected("12.5 EB")
+  assert rejected("8 EiB")
+}
+
+@test
+fn parse_bytes_reads_its_own_output() {
+  assert parsed(Lib.bytes(1500)) == 1500
+  assert parsed(Lib.ibytes(1024)) == 1024
+}
+
+# ---- comma ----
+
+@test
+fn comma_positive() {
+  assert Lib.comma(0) == "0"
+  assert Lib.comma(10) == "10"
+  assert Lib.comma(100) == "100"
+  assert Lib.comma(1000) == "1,000"
+  assert Lib.comma(10000) == "10,000"
+  assert Lib.comma(100000) == "100,000"
+  assert Lib.comma(10000000) == "10,000,000"
+  assert Lib.comma(10100000) == "10,100,000"
+  assert Lib.comma(10010000) == "10,010,000"
+  assert Lib.comma(10001000) == "10,001,000"
+  assert Lib.comma(123456789) == "123,456,789"
+  assert Lib.comma(9223372000000000000) == "9,223,372,000,000,000,000"
+  assert Lib.comma(9223372036854775807) == "9,223,372,036,854,775,807"
+}
+
+@test
+fn comma_negative() {
+  assert Lib.comma(-9223372036854775807 - 1) == "-9,223,372,036,854,775,808"
+  assert Lib.comma(-9223372000000000000) == "-9,223,372,000,000,000,000"
+  assert Lib.comma(-123456789) == "-123,456,789"
+  assert Lib.comma(-10100000) == "-10,100,000"
+  assert Lib.comma(-10010000) == "-10,010,000"
+  assert Lib.comma(-10001000) == "-10,001,000"
+  assert Lib.comma(-10000000) == "-10,000,000"
+  assert Lib.comma(-100000) == "-100,000"
+  assert Lib.comma(-10000) == "-10,000"
+  assert Lib.comma(-1000) == "-1,000"
+  assert Lib.comma(-100) == "-100"
+  assert Lib.comma(-10) == "-10"
+}
+
+# ---- ordinal ----
+
+@test
+fn ordinals() {
+  [
+    (0, "0th"),
+    (1, "1st"),
+    (2, "2nd"),
+    (3, "3rd"),
+    (4, "4th"),
+    (10, "10th"),
+    (11, "11th"),
+    (12, "12th"),
+    (13, "13th"),
+    (21, "21st"),
+    (32, "32nd"),
+    (43, "43rd"),
+    (101, "101st"),
+    (102, "102nd"),
+    (103, "103rd"),
+    (111, "111th"),
+    (211, "211th"),
+    (212, "212th"),
+    (213, "213th"),
+  ]
+    |> List.each(|(n, expected)| assert Lib.ordinal(n) == expected)
+}
+
+@test
+fn ordinals_of_negative_numbers_use_the_absolute_value() {
+  assert Lib.ordinal(-1) == "-1st"
+  assert Lib.ordinal(-12) == "-12th"
+  assert Lib.ordinal(-22) == "-22nd"
+}
+
+# ---- rel_time ----
+
+@test
+fn rel_time_past() {
+  assert ago(0) == "now"
+  assert ago(1000) == "1 second ago"
+  assert ago(12000) == "12 seconds ago"
+  assert ago(30000) == "30 seconds ago"
+  assert ago(45000) == "45 seconds ago"
+  assert ago(63000) == "1 minute ago"
+  assert ago(15 * 60000) == "15 minutes ago"
+  assert ago(63 * 60000) == "1 hour ago"
+  assert ago(2 * 3600000) == "2 hours ago"
+  assert ago(21 * 3600000) == "21 hours ago"
+  assert ago(26 * 3600000) == "1 day ago"
+  assert ago(49 * 3600000) == "2 days ago"
+  assert ago(3 * DAY) == "3 days ago"
+  assert ago(7 * DAY) == "1 week ago"
+  assert ago(12 * DAY) == "1 week ago"
+  assert ago(15 * DAY) == "2 weeks ago"
+  assert ago(39 * DAY) == "1 month ago"
+  assert ago(99 * DAY) == "3 months ago"
+  assert ago(365 * DAY) == "1 year ago"
+  assert ago(400 * DAY) == "1 year ago"
+  assert ago(548 * DAY) == "2 years ago"
+  assert ago(725 * DAY) == "2 years ago"
+  assert ago(3 * YEAR) == "3 years ago"
+  assert ago(37 * YEAR) == "a long while ago"
+}
+
+@test
+fn rel_time_future() {
+  assert ahead(999) == "now"
+  assert ahead(1000) == "1 second from now"
+  assert ahead(12000) == "12 seconds from now"
+  assert ahead(63000) == "1 minute from now"
+  assert ahead(2 * 3600000) == "2 hours from now"
+  assert ahead(3 * DAY) == "3 days from now"
+  assert ahead(15 * DAY) == "2 weeks from now"
+  assert ahead(99 * DAY) == "3 months from now"
+  assert ahead(400 * DAY) == "1 year from now"
+  assert ahead(37 * YEAR) == "a long while from now"
+}
+
+@test
+fn rel_time_labeled_uses_the_given_words() {
+  a = Instant.from_unix_milliseconds(0)
+  b = Instant.from_unix_milliseconds(90000)
+  assert Lib.rel_time_labeled(a, b, "earlier", "later") == "1 minute earlier"
+  assert Lib.rel_time_labeled(b, a, "earlier", "later") == "1 minute later"
+}
+
+@test
+fn time_reads_the_clock() {
+  now = Instant.from_unix_milliseconds(NOW)
+  then = Instant.subtract(now, Duration.minutes(3))
+  result = with FixedClock(at: now) { Lib.time(then) }
+  assert result == "3 minutes ago"
+}
+
+# ---- duration ----
+
+@test
+fn durations() {
+  assert Lib.duration(Duration.milliseconds(0)) == "0s"
+  assert Lib.duration(Duration.milliseconds(250)) == "250ms"
+  assert Lib.duration(Duration.milliseconds(999)) == "999ms"
+  assert Lib.duration(Duration.milliseconds(1500)) == "1s"
+  assert Lib.duration(Duration.seconds(45)) == "45s"
+  assert Lib.duration(Duration.seconds(5400)) == "1h 30m"
+  assert Lib.duration(Duration.seconds(7205)) == "2h 5s"
+  assert Lib.duration(Duration.seconds(3661)) == "1h 1m 1s"
+  assert Lib.duration(Duration.hours(50)) == "50h"
+  assert Lib.duration(Duration.seconds(-90)) == "-1m 30s"
+  assert Lib.duration(Duration.milliseconds(-250)) == "-250ms"
+}

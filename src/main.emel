@@ -1,0 +1,21 @@
+# The example of the README: `emela run`. Inside the package the root module is `Lib`.
+import Lib
+import Std.Console.{Console, SystemConsole}
+import Std.Duration.{Duration}
+import Std.Instant.{Instant}
+
+fn main() {
+  with SystemConsole {
+    console <- Console
+    console.print_line(Lib.bytes(82854982))
+    console.print_line(Lib.ibytes(82854982))
+    console.print_line(Int64.to_string(Lib.parse_bytes("42 MiB")))
+    console.print_line(Lib.comma(1234567))
+    console.print_line(Lib.ordinal(22))
+
+    now = Instant.from_unix_milliseconds(1765540800000)
+    then = Instant.subtract(now, Duration.minutes(3))
+    console.print_line(Lib.rel_time(then, now))
+    console.print_line(Lib.duration(Duration.seconds(5400)))
+  }
+}
