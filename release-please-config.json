@@ -1,0 +1,17 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "6abfbeb6c045d47adbd8afe96a52e5f75760d2f6",
+  "packages": {
+    ".": {
+      "release-type": "simple",
+      "package-name": "humanize-emela",
+      "include-v-in-tag": true,
+      "bump-minor-pre-major": true,
+      "bump-patch-for-minor-pre-major": true,
+      "extra-files": [
+        { "type": "toml", "path": "Pome.toml", "jsonpath": "$.pome.version" },
+        { "type": "generic", "path": "README.md" }
+      ]
+    }
+  }
+}

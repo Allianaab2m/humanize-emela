@@ -85,6 +85,10 @@ emela test --target native
 emela test --target wasm
 ```
 
+## Releasing
+
+Commits follow Conventional Commits. Every push to main updates a release PR (release-please); merging it bumps `Pome.toml`, tags `vX.Y.Z` and publishes a GitHub Release. In 0.x, `feat!:` and `fix!:` bump the minor version, and `feat:` and `fix:` the patch version.
+
 ## License
 
 MIT
